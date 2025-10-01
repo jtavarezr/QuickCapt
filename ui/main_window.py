@@ -1,7 +1,9 @@
 import sys
-from PyQt6.QtWidgets import QMainWindow, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGridLayout
-from PyQt6.QtCore import Qt, QPoint, QRect
+from PyQt6.QtWidgets import QMainWindow, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGridLayout, QMessageBox, QFileDialog
+from PyQt6.QtCore import Qt, QPoint, QRect, QThread, QTimer
 from PyQt6.QtGui import QCursor, QPalette, QColor
+from ui.controls import ControlsWidget
+from core.recorder import Recorder
 
 class CustomTitleBar(QWidget):
     """
@@ -180,8 +182,6 @@ class MainWindow(QMainWindow):
 
     def set_controls_enabled(self, enabled: bool):
         self.controls.fps_spinbox.setEnabled(enabled)
-        self.controls.file_input.setEnabled(enabled)
-        self.controls.format_combo.setEnabled(enabled)
         self.title_bar.maximize_btn.setEnabled(enabled)
         self.resizing_enabled = enabled # Prevent resizing while recording
 
