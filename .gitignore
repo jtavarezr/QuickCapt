@@ -1,0 +1,10 @@
+# Python cache
+__pycache__/
+*.pyc
+
+# Output files
+*.gif
+*.mp4
+
+# OS-specific files
+.DS_Store
