@@ -3,3 +3,8 @@ mss
 Pillow
 opencv-python
 pytest
+
+# Development Tools
+ruff
+black
+pre-commit

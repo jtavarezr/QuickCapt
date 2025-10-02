@@ -5,6 +5,7 @@ from mss import mss
 from PIL import Image
 from PyQt6.QtCore import QObject, pyqtSignal, QRect
 
+
 class Recorder(QObject):
     """
     Handles the screen recording logic in a separate thread to prevent UI freezing.
@@ -16,10 +17,13 @@ class Recorder(QObject):
         duration_updated (str): Emitted every second with the formatted recording time.
         finished (): Emitted when the recording and saving process is complete.
     """
+
     duration_updated = pyqtSignal(str)
     finished = pyqtSignal()
 
-    def __init__(self, capture_rect: QRect, fps: int, output_filename: str, format: str):
+    def __init__(
+        self, capture_rect: QRect, fps: int, output_filename: str, format: str
+    ):
         """
         Initializes the Recorder.
 
@@ -48,7 +52,7 @@ class Recorder(QObject):
     def run(self):
         """
         Main recording loop. This method is intended to be run in a QThread.
-        
+
         Continuously grabs frames, stores them, and manages the recording timing
         until `stop()` is called.
         """
@@ -59,10 +63,12 @@ class Recorder(QObject):
             while self.is_recording:
                 if not self.is_paused:
                     shot_time = time.time()
-                    
+
                     # Capture frame
                     img = sct.grab(self.capture_rect)
-                    self.frames.append(Image.frombytes("RGB", img.size, img.bgra, "raw", "BGRX"))
+                    self.frames.append(
+                        Image.frombytes("RGB", img.size, img.bgra, "raw", "BGRX")
+                    )
 
                     # Update duration
                     elapsed = int(time.time() - self.start_time)
@@ -76,7 +82,7 @@ class Recorder(QObject):
                 else:
                     # If paused, sleep briefly to avoid a busy loop
                     time.sleep(0.1)
-        
+
         self._save_recording()
         self.finished.emit()
 
@@ -106,12 +112,14 @@ class Recorder(QObject):
                 append_images=self.frames[1:],
                 duration=1000 // self.fps,
                 loop=0,
-                optimize=True
+                optimize=True,
             )
         elif self.format == "MP4":
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
             height, width, _ = np.array(self.frames[0]).shape
-            video_writer = cv2.VideoWriter(self.output_filename, fourcc, self.fps, (width, height))
+            video_writer = cv2.VideoWriter(
+                self.output_filename, fourcc, self.fps, (width, height)
+            )
 
             for frame in self.frames:
                 # Convert PIL image to NumPy array (OpenCV format)
@@ -119,7 +127,7 @@ class Recorder(QObject):
                 # Convert RGB to BGR
                 bgr_frame = cv2.cvtColor(np_frame, cv2.COLOR_RGB2BGR)
                 video_writer.write(bgr_frame)
-            
+
             video_writer.release()
-        
+
         print("Save complete.")

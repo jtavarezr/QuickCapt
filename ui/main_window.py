@@ -1,15 +1,29 @@
-import sys
-from PyQt6.QtWidgets import QMainWindow, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGridLayout, QMessageBox, QFileDialog
-from PyQt6.QtCore import Qt, QPoint, QRect, QThread, QTimer
-from PyQt6.QtGui import QCursor, QPalette, QColor
+from PyQt6.QtWidgets import (
+    QMainWindow,
+    QApplication,
+    QWidget,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QGridLayout,
+    QMessageBox,
+    QFileDialog,
+)
+from PyQt6.QtCore import Qt, QRect, QThread, QTimer, QSettings
+from PyQt6.QtGui import QPalette, QColor
 from ui.controls import ControlsWidget
 from core.recorder import Recorder
+from core.screenshot import ScreenshotTaker
+from ui.settings_dialog import SettingsDialog
+from pathlib import Path
+
 
 class CustomTitleBar(QWidget):
     """
     A custom title bar widget that provides window controls (minimize, maximize, close)
     and allows moving the main window by dragging.
     """
+
     def __init__(self, parent):
         """
         Initializes the title bar.
@@ -20,7 +34,7 @@ class CustomTitleBar(QWidget):
         super().__init__(parent)
         self.parent_window = parent
         self.setFixedHeight(32)
-        
+
         # Force solid background
         self.setAutoFillBackground(True)
         palette = self.palette()
@@ -45,12 +59,12 @@ class CustomTitleBar(QWidget):
             QPushButton:hover { background-color: #4a4a4a; }
             QPushButton#close_btn:hover { background-color: #e81123; }
         """
-        
+
         self.minimize_btn = QPushButton("—")
         self.maximize_btn = QPushButton("□")
         self.close_btn = QPushButton("✕")
         self.close_btn.setObjectName("close_btn")
-        
+
         self.minimize_btn.setStyleSheet(btn_style)
         self.maximize_btn.setStyleSheet(btn_style)
         self.close_btn.setStyleSheet(btn_style)
@@ -87,14 +101,16 @@ class CustomTitleBar(QWidget):
         """Stops the window moving session."""
         self.moving = False
 
+
 class MainWindow(QMainWindow):
     """
-    The main application window. 
-    
+    The main application window.
+
     It's a frameless window that uses a custom-drawn frame and a grid layout
     to create a "stencil" effect with a transparent center. It handles the core
     application logic, including starting/stopping recordings and managing UI state.
     """
+
     def __init__(self):
         super().__init__()
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
@@ -104,6 +120,8 @@ class MainWindow(QMainWindow):
         self.recorder = None
         self.recorder_thread = None
         self.is_paused = False
+        self.screenshot_taker = ScreenshotTaker()
+        self.app_settings = QSettings("QuickCap", "QuickCap")
 
         # --- UI Elements for Blinking Effect ---
         self.frame_color = QColor("#252526")
@@ -149,6 +167,13 @@ class MainWindow(QMainWindow):
         # --- Connections ---
         self.controls.record_button.clicked.connect(self.toggle_recording)
         self.controls.pause_button.clicked.connect(self.toggle_pause_recording)
+        self.controls.screenshot_button.clicked.connect(
+            lambda: self.take_screenshot_manual()
+        )
+        self.controls.quick_screenshot_button.clicked.connect(
+            lambda: self.take_screenshot_quick()
+        )
+        self.controls.settings_button.clicked.connect(self.open_settings_dialog)
 
     def _create_frame_widget(self):
         widget = QWidget()
@@ -183,17 +208,16 @@ class MainWindow(QMainWindow):
     def set_controls_enabled(self, enabled: bool):
         self.controls.fps_spinbox.setEnabled(enabled)
         self.title_bar.maximize_btn.setEnabled(enabled)
-        self.resizing_enabled = enabled # Prevent resizing while recording
+        self.controls.screenshot_button.setEnabled(enabled)
+        self.controls.quick_screenshot_button.setEnabled(enabled)
+        self.resizing_enabled = enabled  # Prevent resizing while recording
 
     def toggle_recording(self):
         if self.recorder is None:
             # --- Start recording: First, open save file dialog ---
             file_filter = "Animated GIF (*.gif);;MPEG-4 Video (*.mp4)"
             filename, selected_filter = QFileDialog.getSaveFileName(
-                self,
-                "Save Recording",
-                "recording.gif",
-                file_filter
+                self, "Save Recording", "recording.gif", file_filter
             )
 
             if not filename:
@@ -213,8 +237,8 @@ class MainWindow(QMainWindow):
             self.recorder = Recorder(
                 capture_rect,
                 self.controls.fps_spinbox.value(),
-                filename, # Use filename from dialog
-                format    # Use format from dialog
+                filename,  # Use filename from dialog
+                format,  # Use format from dialog
             )
             self.recorder_thread = QThread()
             self.recorder.moveToThread(self.recorder_thread)
@@ -224,26 +248,29 @@ class MainWindow(QMainWindow):
             self.recorder.finished.connect(self.recorder_thread.quit)
             self.recorder.finished.connect(self.recorder.deleteLater)
             self.recorder_thread.finished.connect(self.recorder_thread.deleteLater)
-            self.recorder_thread.finished.connect(lambda: self.on_recording_finished(filename))
+            self.recorder_thread.finished.connect(
+                lambda: self.on_recording_finished(filename)
+            )
 
             self.recorder_thread.start()
         else:
             # --- Stop recording ---
             self.recorder.stop()
             self.blink_timer.stop()
-            self.set_frame_color(self.frame_color)
+            self.set_frame_color(self.frame_color)  # Reset color immediately
 
     def toggle_pause_recording(self):
-        if self.recorder is None: return
+        if self.recorder is None:
+            return
         self.is_paused = not self.is_paused
         self.recorder.toggle_pause()
         if self.is_paused:
             self.controls.pause_button.setText("Resume")
             self.blink_timer.stop()
-            self.set_frame_color(self.frame_color) # Solid border when paused
+            self.set_frame_color(self.frame_color)  # Solid border when paused
         else:
             self.controls.pause_button.setText("Pause")
-            self.blink_timer.start(500) # Resume blinking
+            self.blink_timer.start(500)  # Resume blinking
 
     def on_recording_finished(self, filename):
         """Resets the UI after recording is finished."""
@@ -257,60 +284,84 @@ class MainWindow(QMainWindow):
         self.recorder_thread = None
         QMessageBox.information(self, "Success", f"Recording saved to {filename}")
 
-    # ... Resizing logic remains the same ...
-    def _get_edge(self, pos):
-        rect = self.rect()
-        if not self.isMaximized():
-            if pos.x() < self.grip_size and pos.y() < self.grip_size: return Qt.Corner.TopLeftCorner
-            if pos.x() > rect.width() - self.grip_size and pos.y() < self.grip_size: return Qt.Corner.TopRightCorner
-            if pos.x() < self.grip_size and pos.y() > rect.height() - self.grip_size: return Qt.Corner.BottomLeftCorner
-            if pos.x() > rect.width() - self.grip_size and pos.y() > rect.height() - self.grip_size: return Qt.Corner.BottomRightCorner
-            if pos.x() < self.grip_size: return Qt.Edge.LeftEdge
-            if pos.x() > rect.width() - self.grip_size: return Qt.Edge.RightEdge
-            if pos.y() < self.grip_size: return Qt.Edge.TopEdge
-            if pos.y() > rect.height() - self.grip_size: return Qt.Edge.BottomEdge
-        return None
+    def _screenshot_feedback(self):
+        self.set_frame_color(self.blink_color)  # Blink red
+        QTimer.singleShot(
+            200, lambda: self.set_frame_color(self.frame_color)
+        )  # Revert after 200ms
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.resize_edge = self._get_edge(event.position().toPoint())
-            if self.resize_edge:
-                self.resizing = True
-                self.resize_start_pos = event.globalPosition().toPoint()
-                self.resize_start_geom = self.geometry()
+    def take_screenshot_manual(self):
+        capture_rect = self.get_capture_rect()
+        if capture_rect.isEmpty():
+            QMessageBox.warning(self, "Warning", "Capture area is too small.")
+            return
 
-    def mouseMoveEvent(self, event):
-        if self.resizing:
-            self._resize_window(event.globalPosition().toPoint())
-        else:
-            edge = self._get_edge(event.position().toPoint())
-            if edge and not self.isMaximized():
-                if edge in [Qt.Corner.TopLeftCorner, Qt.Corner.BottomRightCorner]: self.setCursor(QCursor(Qt.CursorShape.SizeFDiagCursor))
-                elif edge in [Qt.Corner.TopRightCorner, Qt.Corner.BottomLeftCorner]: self.setCursor(QCursor(Qt.CursorShape.SizeBDiagCursor))
-                elif edge in [Qt.Edge.LeftEdge, Qt.Edge.RightEdge]: self.setCursor(QCursor(Qt.CursorShape.SizeHorCursor))
-                else: self.setCursor(QCursor(Qt.CursorShape.SizeVerCursor))
-            else:
-                self.unsetCursor()
+        file_filter = "PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)"
+        filename, selected_filter = QFileDialog.getSaveFileName(
+            self, "Save Screenshot", "screenshot.png", file_filter
+        )
 
-    def mouseReleaseEvent(self, event):
-        self.resizing = False
+        if not filename:
+            return  # User cancelled
 
-    def _resize_window(self, global_pos):
-        delta = global_pos - self.resize_start_pos
-        new_rect = QRect(self.resize_start_geom)
-        if self.resize_edge == Qt.Edge.TopEdge: new_rect.setTop(new_rect.top() + delta.y())
-        elif self.resize_edge == Qt.Edge.BottomEdge: new_rect.setBottom(new_rect.bottom() + delta.y())
-        elif self.resize_edge == Qt.Edge.LeftEdge: new_rect.setLeft(new_rect.left() + delta.x())
-        elif self.resize_edge == Qt.Edge.RightEdge: new_rect.setRight(new_rect.right() + delta.x())
-        elif self.resize_edge == Qt.Corner.TopLeftCorner: new_rect.setTopLeft(self.resize_start_geom.topLeft() + delta)
-        elif self.resize_edge == Qt.Corner.TopRightCorner: new_rect.setTopRight(self.resize_start_geom.topRight() + delta)
-        elif self.resize_edge == Qt.Corner.BottomLeftCorner: new_rect.setBottomLeft(self.resize_start_geom.bottomLeft() + delta)
-        elif self.resize_edge == Qt.Corner.BottomRightCorner: new_rect.setBottomRight(self.resize_start_geom.bottomRight() + delta)
+        format = "PNG" if "*.png" in selected_filter else "JPEG"
 
-        if new_rect.width() >= self.minimumWidth() and new_rect.height() >= self.minimumHeight():
-            self.setGeometry(new_rect)
+        try:
+            self.screenshot_taker.take_screenshot(capture_rect, filename, format)
+            self._screenshot_feedback()  # Visual feedback instead of dialog
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to save screenshot: {e}")
 
-if __name__ == '__main__':
+    def take_screenshot_quick(self):
+        capture_rect = self.get_capture_rect()
+        if capture_rect.isEmpty():
+            QMessageBox.warning(self, "Warning", "Capture area is too small.")
+            return
+
+        try:
+            default_dir = self.app_settings.value(
+                "screenshot/default_folder",
+                str(self.screenshot_taker.get_default_screenshot_dir()),
+            )
+            filename = Path(
+                default_dir
+            ) / self.screenshot_taker.generate_quick_filename("png")
+
+            self.screenshot_taker.take_screenshot(capture_rect, str(filename), "PNG")
+            self._screenshot_feedback()  # Visual feedback instead of dialog
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to save quick screenshot: {e}")
+
+    def open_settings_dialog(self):
+        settings_dialog = SettingsDialog(self)
+        settings_dialog.settings_changed.connect(self.update_settings)
+        settings_dialog.exec()
+
+    def update_settings(self):
+        # This method can be expanded if more settings are added
+        # For now, it just ensures the main window is aware settings might have changed
+        pass
+
+    def _screenshot_feedback(self):
+        self.set_frame_color(self.blink_color)  # Blink red
+        QTimer.singleShot(
+            200, lambda: self.set_frame_color(self.frame_color)
+        )  # Revert after 200ms
+
+
+if __name__ == "__main__":
+    import sys
+
+    app = QApplication(sys.argv)
+    win = MainWindow()
+    win.resize(600, 500)
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    import sys
+
     app = QApplication(sys.argv)
     win = MainWindow()
     win.resize(600, 500)
