@@ -2,3 +2,4 @@ PyQt6
 mss
 Pillow
 opencv-python
+pytest
